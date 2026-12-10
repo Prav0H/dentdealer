@@ -489,7 +489,7 @@ function sbMetaLoad(k){
   });
 }
 // ---------- новая версия программы — обновляемся сами ----------
-var APPV = 68, UPD_V = 0, UPD_T = null; // APPV — номер этой версии экрана; в базе meta.appver — номер последней выпущенной
+var APPV = 70, UPD_V = 0, UPD_T = null; // APPV — номер этой версии экрана; в базе meta.appver — номер последней выпущенной
 function appVerCheck(v){ v = +v || 0; if (v <= APPV || v === UPD_V) return; UPD_V = v; updBar(); appUpdate(); }
 function updUrl(){
   if (GAS) return API_URL + (URLKEY ? '?k=' + encodeURIComponent(URLKEY) : '');
@@ -593,7 +593,12 @@ function pullFresh(){
 // телефон проснулся или вернулись на вкладку — сигналы за это время могли пропасть, обновляемся
 document.addEventListener('visibilitychange', function(){
   if (document.hidden){ HID_AT = Date.now(); if (UPD_V) appUpdate(); } // ушли с вкладки — удобный момент обновиться
-  else { sbKick(); if (HID_AT && Date.now() - HID_AT > 20000 && S.me && S.token) pullFresh(); }
+  else {
+    sbKick();
+    if (dayCheck()) return; // наступил новый день — данные и отметка перечитываются там
+    if (HID_AT && Date.now() - HID_AT > 20000 && S.me){ attWait(); attPull(); } // v70: отметку сверяем с базой сразу
+    if (HID_AT && Date.now() - HID_AT > 20000 && S.me && S.token) pullFresh();
+  }
 });
 // все заказы (для поиска, «не оплачены за всё время», периода и истории клиента) — тоже из зеркала
 function fbWatchOrders(){
@@ -721,6 +726,7 @@ function dbLoad(months){
   Promise.all(jobs).then(function(r){
     DBX.clients = r[0];
     months.forEach(function(m, i){ DBX.plan[m] = r[1 + 3*i]; DBX.att[m] = r[2 + 3*i]; if (r[3 + 3*i]) DBX.salary[m] = r[3 + 3*i]; });
+    if (DBX.att[S.month]) ATT_AT = Date.now();
     Object.keys(S.cache).forEach(function(m){ if (S.cache[m]) dbInto(S.cache[m]); });
     if (S.data && S.data.month === S.month) try { store(key(), JSON.stringify(S.data)); } catch(e){}
     if (S.tab !== 'kb' && S.tab !== 'learn' && $('modal').classList.contains('hidden')) softRender();
@@ -754,7 +760,10 @@ var DBCALL = {
   savePromo: function(x){ return rpc('dd_promo_save', {p: x}); },
   deletePromo: function(id){ return rpc('dd_promo_del', {p_id: id}); },
   saveContractTpl: function(d){ return rpc('dd_contract_save', {d: d}); },
-  myLink: function(){ return rpc('dd_link_make', {p_key: null}).then(function(k){ return location.origin + location.pathname + '?k=' + k; }); }
+  myLink: function(){ return rpc('dd_link_make', {p_key: null}).then(function(k){ return location.origin + location.pathname + '?k=' + k; }); },
+  // v69: Telegram-бот живёт в базе (функция tg) — ссылка подключения тоже из базы; токен бота хранится в секретах Supabase
+  tgLink: function(){ return rpc('dd_tg_link'); },
+  setTelegram: function(){ return Promise.reject(new Error('Токен бота теперь хранится в настройках базы — меняет Левон')); }
 };
 function dbCall(fn, args){
   var bg0 = fn === 'boot' || fn === 'bundle'; if (!bg0) busy(1);
@@ -815,7 +824,7 @@ function setData(d){
   sbStatsInto(d);
   dbInto(d); if (S.sbOn && !DBX.plan[d.month]) dbLoadSoon(d.month); // клиенты, план, табель — из базы
   S.cache[d.month] = d;
-  if (d.month === S.month){ S.data = d; try { store(key(), JSON.stringify(d)); } catch(e){} }
+  if (d.month === S.month){ S.data = d; if (d.att) ATT_AT = Date.now(); try { store(key(), JSON.stringify(d)); } catch(e){} } // пакет — свежий из базы
 }
 // Свежие данные текущего месяца с сервера, без «Загрузка…» на экране.
 var reqNo = 0;
@@ -923,7 +932,7 @@ function applyBoot(b){
 }
 function start(){
   // сначала — то, что сохранено в телефоне (экран появляется сразу), потом свежее с сервера
-  var saved = null;
+  var saved = null; attWait(); // сохранённая в телефоне отметка может быть старой — ждём свежую из базы
   try { saved = JSON.parse(store('dd_boot') || 'null'); } catch(e){}
   if (saved){ applyBoot(saved); useMonthLocal(); }
   var slow = function(){
@@ -971,13 +980,39 @@ function render(){
   if (S.tab !== S.lastTab){ window.scrollTo(0,0); S.lastTab = S.tab; } else window.scrollTo(0,y);
 }
 // ---------- табель: «Я на работе» ----------
+// v70: кнопку «Я на работе» показываем только по свежей отметке из базы (ATT_AT): иначе на втором устройстве
+// или после возврата на вкладку кнопка висела по старым сохранённым данным и просила отметиться ещё раз.
+var ATT_AT = 0, ATT_T = null;
+function attWait(){ ATT_AT = 0; clearTimeout(ATT_T); ATT_T = setTimeout(function(){ if (!ATT_AT){ ATT_AT = -1; if (S.me) softRender(); } }, 8000); } // база молчит 8 с — показываем, что есть
+function attPull(){
+  if (!S.me || !sbClient()) return Promise.resolve();
+  var m = S.month;
+  return rpc('dd_att', {p_month: m}).then(function(a){
+    if (!a) return;
+    DBX.att[m] = a; ATT_AT = Date.now();
+    if (S.cache[m]) dbInto(S.cache[m]);
+    softRender();
+  }).catch(function(e){ console.warn('att', e && e.message); });
+}
+// v70: экран, открытый со вчера, переходит на новый день сам (раньше «сегодня» запоминалось при входе —
+// отметка в базе ложилась, а экран её не узнавал и снова просил «Я на работе»)
+function dayCheck(){
+  if (!S.me) return false;
+  var t = localToday(); if (t === S.today) return false;
+  var m0 = S.today ? S.today.slice(0, 7) : ''; S.today = t; attWait();
+  if (m0 && S.month === m0 && t.slice(0, 7) !== m0){ S.month = t.slice(0, 7); useMonth(); }
+  else { render(); refresh(); }
+  attPull();
+  return true;
+}
+setInterval(dayCheck, 60000);
 function attToday(){ var a = S.data && S.data.att; return a && a.d === S.today ? a : null; }
 function hmNow(){ var d = new Date(); return String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0'); }
 // Сверху экрана: утром — «Я на работе», с 17:00 — напоминание об отчёте (отчёт = конец рабочего дня).
 function attBar(){
   var a = attToday(), hm = a && a.me, end = a && a.end;
   $('who').textContent = fio(S.me.name) + ' · ' + S.me.role + (hm ? ' · на работе с ' + hm : '') + (end ? ' · отчёт ' + end : '');
-  if (!S.data || !S.data.att) return;
+  if (!S.data || !S.data.att || !ATT_AT) return; // отметка ещё не сверена с базой — кнопку не показываем
   var bar = function(text, btn){ $('view').insertAdjacentHTML('afterbegin', '<div class="card" style="display:flex;align-items:center;gap:10px"><span style="flex:1">'+text+'</span>'+btn+'</div>'); };
   if (!hm) bar('Вы ещё не отметились сегодня', '<button class="btn" onclick="checkIn()">🟢 Я на работе</button>');
   else if (!end && hmNow() >= '17:00') bar(S.me.sales ? 'Конец дня — отправьте отчёт' : 'Конец дня — отметьте завершение', S.me.sales
@@ -990,14 +1025,16 @@ function doneLocal(text){
   S.data.tasks.forEach(function(t){ if (t.emp===S.me.name && t.text===text && t.status!=='Готово' && (!t.due || t.due<=S.today)){ t.status='Готово'; t.done=S.today; t._t=Date.now(); } });
 }
 function checkIn(){
+  dayCheck();
   var hm = hmNow(); setAtt('me', hm);
   doneLocal('Отметиться'); render(); toast('Отмечено: на работе с '+hm);
-  bg('checkIn');
+  bg('checkIn').then(attPull);
 }
 function endDay(){
+  dayCheck();
   var hm = hmNow(); setAtt('end', hm);
   doneLocal('Выслать отчёт'); render(); toast('Отчёт отмечен в '+hm);
-  bg('endDay');
+  bg('endDay').then(attPull);
 }
 // Сотрудник, чьи данные смотрим: руководитель — себя (или выбранного; «Все» — пусто), ассистент — того, кому помогает.
 function cur(){ if (S.me.boss) return S.mgr==='*' ? '' : (S.mgr || S.me.name); return S.me.all ? '' : (S.me.om || S.me.name); }
