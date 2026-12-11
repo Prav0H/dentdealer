@@ -489,7 +489,7 @@ function sbMetaLoad(k){
   });
 }
 // ---------- новая версия программы — обновляемся сами ----------
-var APPV = 70, UPD_V = 0, UPD_T = null; // APPV — номер этой версии экрана; в базе meta.appver — номер последней выпущенной
+var APPV = 71, UPD_V = 0, UPD_T = null; // APPV — номер этой версии экрана; в базе meta.appver — номер последней выпущенной
 function appVerCheck(v){ v = +v || 0; if (v <= APPV || v === UPD_V) return; UPD_V = v; updBar(); appUpdate(); }
 function updUrl(){
   if (GAS) return API_URL + (URLKEY ? '?k=' + encodeURIComponent(URLKEY) : '');
@@ -1240,7 +1240,7 @@ function orderRow(o, i){
   var ed = S.me.edit;
   var td = function(h, cls, f){ return '<td'+(cls?' class="'+cls+(ed&&f?' ed':'')+'"':(ed&&f?' class="ed"':''))+(ed&&f?' onclick="cellEdit(event,'+i+',\''+f+'\')" title="Нажмите, чтобы изменить"':'')+'>'+h+'</td>'; };
   return td(dmy2(o.date),'num','date')+td(esc(o.mgr),'','mgr')+'<td'+(ed?' class="ed" onclick="editOrder('+i+')" title="Открыть заказ"':'')+'><b>'+esc(o.client)+'</b></td>'+td('<div class="cl">'+esc(o.addr)+'</div>','','addr')+td('<div class="cl">'+esc(o.order)+'</div>','','order')+
-    td(o.disc?pct(o.disc):'','num','disc')+td(money(o.sum),'num','sum')+td(o.trade?'да':'','','trade')+td(esc(o.inv),'','inv')+td(esc(o.cash),'','cash')+td('<div class="tg">'+stBtn(o,i)+shipTag(o,i,1)+'</div>')+td(dmy2(o.ship),'num','ship')+td(dmy2(o.deliv),'num','deliv')+td(paidBtn(o,i));
+    td(o.disc?pct(o.disc):'','num','disc')+td(money(o.sum),'num','sum')+td(o.trade?'да':'','','trade')+td(esc(o.inv),'','inv')+td(esc(o.cash),'','cash')+td(stBtn(o,i))+td(dmy2(o.ship)+shipCell(o,i),'num','ship')+td(dmy2(o.deliv),'num','deliv')+td(paidBtn(o,i));
 }
 // Перерисовать одну строку таблицы (или карточку) — остальное на экране не трогаем.
 function redrawOrder(o){
@@ -1643,14 +1643,17 @@ function shipInfo(o){
 }
 function ordByKey(k){ return (S.allOrders || S.orders || []).filter(function(o){ return k.charAt(0) === '#' ? '#'+o._id === k : okey(o) === k; })[0] || null; }
 function keyLabel(k){ var o = ordByKey(k), p = k.split('|'); return o ? esc(o.client)+' от '+dmy(o.date) : esc(p.slice(2).join('|'))+' от '+dmy(p[0]); }
-// значок в списке заказов: «📦 частично 2 из 5» / «📦 отгружен», 🔗 — отгружали вместе с другим заказом
+// значок в списке заказов: «📦 частично 2 из 5» / «📦 отгружен», 🔗 — отгружали вместе с другим заказом.
+// v71: оплата отгрузки («₽?») в списке не показывается — только в окне отгрузок (путала бухгалтера).
 function shipTag(o, i, sh){ // sh — коротко (для таблицы), полный текст во всплывающей подсказке
   if (!SHIP.length) return '';
   var s = shipInfo(o); if (!s.st) return '';
   var full = s.st==='full' ? 'отгружен' : 'частично, осталось '+(s.lines.length - s.nDone)+' поз.';
-  return '<button class="tag '+(s.st==='full'?'ok':'warn')+'" onclick="event.stopPropagation();shipView('+i+')" title="Отгрузки по заказу: '+full+'">📦 '+
-    (sh ? (s.st==='full' ? '✓' : 'ещё '+(s.lines.length - s.nDone)) : full)+(s.with.length?' 🔗':'')+(s.ships.some(function(x){ return !x.paid; }) ? ' · ₽?' : ' · ₽✓')+'</button>';
+  return '<button class="tag '+(s.st==='full'?'ok':'warn')+'" onclick="event.stopPropagation();shipView('+i+')" title="Отгрузки по заказу: '+full+' (нажмите, чтобы открыть)">📦 '+
+    (sh ? (s.st==='full' ? '✓' : 'ещё '+(s.lines.length - s.nDone)) : full)+(s.with.length?' 🔗':'')+'</button>';
 }
+// v71: в таблице значок отгрузки — под датой в столбце «Отгрузка» (в столбце «Статус» — только статус)
+function shipCell(o, i){ var t = shipTag(o, i, 1); return t ? '<div style="margin-top:3px">'+t+'</div>' : ''; }
 // блок «Отгрузки» в окне заказа
 function shipSection(i){
   var o = S.orders[i]; if (!o || !o.client) return '';
