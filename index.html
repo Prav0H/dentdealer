@@ -489,7 +489,7 @@ function sbMetaLoad(k){
   });
 }
 // ---------- новая версия программы — обновляемся сами ----------
-var APPV = 72, UPD_V = 0, UPD_T = null; // APPV — номер этой версии экрана; в базе meta.appver — номер последней выпущенной
+var APPV = 73, UPD_V = 0, UPD_T = null; // APPV — номер этой версии экрана; в базе meta.appver — номер последней выпущенной
 function appVerCheck(v){ v = +v || 0; if (v <= APPV || v === UPD_V) return; UPD_V = v; updBar(); appUpdate(); }
 function updUrl(){
   if (GAS) return API_URL + (URLKEY ? '?k=' + encodeURIComponent(URLKEY) : '');
@@ -1367,8 +1367,8 @@ function ofPick(v){
 }
 function vOrdersChips(){ if ($('ofilt')) $('ofilt').innerHTML = ofOptions(); }
 // ---------- оплата отгрузок и бонус по ним ----------
-// Бонус менеджера = бонус заказа × доля отгруженного (по стоимости позиций); идёт в месяц, когда нажали «Оплачено».
-var SHIP_ZP_FROM = '2026-12'; // с этого месяца ЗП считается по оплаченным отгрузкам
+// Бонус за отгрузку = бонус заказа × доля отгруженного (по стоимости позиций). С декабря 2026 бонус с продаж считает база — см. shipZpCard.
+var SHIP_ZP_FROM = '2026-12'; // с этого месяца бонус с продаж — за отгруженные и оплаченные заказы (вариант 1, 11.12.2026)
 function lineW(l){
   var p = l.unit ? S.price.filter(function(x){ return x.art.toLowerCase() === String(l.art).toLowerCase(); })[0] : null;
   return p ? unitPrice(p, l.unit) * l.qty : 0;
@@ -1406,28 +1406,37 @@ function shipPay(id, paid, i){
   c.rpc('ship_paid', {p_id: id, p_paid: paid}).then(function(r){
     if (r.error){ toast(r.error.message, true); return; }
     SHIP.forEach(function(x){ if (x.id === id){ x.paid = paid; x.paid_at = paid ? localToday() : null; x.paid_by = paid ? S.me.name : ''; } });
-    toast(paid ? 'Отгрузка №'+id+' оплачена — бонус пойдёт в этот месяц' : 'Отметка оплаты снята');
+    toast(paid ? 'Отгрузка №'+id+' отмечена оплаченной' : 'Отметка оплаты снята');
     var el = $('shipsec'); if (el) el.outerHTML = shipSection(i);
     shipRedraw();
   }, function(){ toast('Нет связи с базой', true); });
 }
-// ЗП: бонус по оплаченным отгрузкам за месяц
-function shipZp(n, month){
-  var rows = [], sum = 0;
-  SHIP.forEach(function(s){
-    if (!s.paid || String(s.paid_at||'').slice(0,7) !== month) return;
-    shipBonus(s, n).rows.forEach(function(x){ rows.push({s: s, o: x.o, share: x.share, b: x.b}); sum += x.b; });
-  });
-  return {sum: Math.round(sum * 100) / 100, rows: rows};
+// ЗП с декабря 2026 (решение 11.12.2026, «вариант 1»): бонус за заказ — когда он и отгружен, и оплачен, в месяц, когда случилось
+// второе (не раньше декабря). Отгружен — «Дата отгрузки» или отгрузки кнопкой «📦 Отгрузить» (тогда — за их долю заказа);
+// оплачен — «Оплачен» у заказа или «₽ Оплачено» у отгрузки. Считает база (dd_sales_bonus); экран показывает её списки s.rows / s.wait.
+function zpRows(list, wait){
+  return '<div class="scroll"><table>'+list.map(function(r){
+    var info = wait ? 'оплачен '+dmy(r.paid).slice(0,5)+(num(r.left) < 0.999 ? ', не отгружено '+Math.round(num(r.left)*100)+'% заказа' : ', не отгружен')
+      : 'отгружен '+dmy(r.ship).slice(0,5)+(r.sid ? ' (отгрузка №'+r.sid+(num(r.share) < 0.999 ? ', '+Math.round(num(r.share)*100)+'% заказа' : '')+')' : '')+', оплачен '+dmy(r.paid).slice(0,5);
+    return '<tr style="cursor:pointer" onclick="zpOpen(\''+esc(r.oid)+'\')"><td>'+dmy(r.date).slice(0,5)+'</td><td>'+esc(r.client)+' <small style="color:var(--mute)">'+info+'</small></td><td class="n">'+money(r.b)+'</td></tr>';
+  }).join('')+'</table></div>';
+}
+function zpOpen(id){
+  var o = ordByKey('#'+id);
+  if (!o){ toast('Заказ не найден — откройте его во вкладке «Заказы»', true); return; }
+  var i = S.orders.indexOf(o); if (i < 0){ S.orders.push(o); i = S.orders.length - 1; }
+  viewOrder(i);
 }
 function shipZpCard(n){
-  var z = shipZp(n, S.month), on = S.month >= SHIP_ZP_FROM;
-  return '<div class="card"><h3 style="display:flex"><span style="flex:1">Бонус по оплаченным отгрузкам · '+MON[+S.month.slice(5,7)-1]+'</span><span>'+money(z.sum)+'</span></h3>'+
-    '<div class="note" style="margin-top:0">'+(on ? 'Бонус считается за отгруженные и оплаченные позиции — в месяц, когда отгрузку отметили «Оплачено». Частичная отгрузка — бонус за её долю заказа.'
-      : 'С декабря 2026 бонус считается так: за отгруженные и оплаченные позиции, в месяц отметки «Оплачено». Сейчас — для сверки, ЗП этого месяца — по старым правилам.')+'</div>'+
-    (z.rows.length ? '<table>'+z.rows.map(function(r){
-      return '<tr><td>'+dmy(r.s.paid_at).slice(0,5)+'</td><td>'+esc(r.o.client)+' <small style="color:var(--mute)">отгрузка №'+r.s.id+(r.share < 0.999 ? ', '+Math.round(r.share*100)+'% заказа' : '')+'</small></td><td class="n">'+money(r.b)+'</td></tr>';
-    }).join('')+'</table>' : '<div class="note">В этом месяце оплаченных отгрузок нет.</div>')+'</div>';
+  var s = S.data.salary[n] || {};
+  if (S.month < SHIP_ZP_FROM || !s.rows) return '';
+  var sum = s.rows.reduce(function(a, r){ return a + num(r.b); }, 0), wait = s.wait || [];
+  return '<div class="card"><h3 style="display:flex"><span style="flex:1">Бонус с продаж · '+MON[+S.month.slice(5,7)-1]+'</span><span>'+money(sum)+'</span></h3>'+
+    '<div class="note" style="margin-top:0">Бонус за заказ начисляется, когда заказ и отгружен, и оплачен, — в месяц, когда случилось второе. '+
+    'Отгружен — стоит «Дата отгрузки» или отгрузка кнопкой «📦 Отгрузить» (тогда бонус за её долю заказа). Оплачен — отметка «Оплачен» у заказа или «₽ Оплачено» у отгрузки.</div>'+
+    (s.rows.length ? zpRows(s.rows) : '<div class="note">В этом месяце таких заказов нет.</div>')+
+    (wait.length ? '<h3 style="display:flex;margin-top:14px"><span style="flex:1">Оплачены, но не отгружены: '+wait.length+'</span><span>+'+money(s.wsum)+'</span></h3>'+
+      '<div class="note" style="margin-top:0">Бонус придёт, когда в заказе появится «Дата отгрузки» или отгрузка. Нажмите на заказ, чтобы открыть его.</div>'+zpRows(wait, 1) : '')+'</div>';
 }
 // ---------- личный кабинет клиента ----------
 // Ссылку клиенту выдаёт менеджер (карточка клиента → «🔗 Кабинет»). Заявки из кабинета приходят сюда, менеджер оформляет их в заказ.
@@ -2215,12 +2224,12 @@ function vSalary(){
   var up = (S.data.unpaid||{})[n] || {n:0, sum:0, bonus:0};
   var h = '<div class="stats"><div class="stat"><small>Итого за месяц</small><b>'+(total&&total.value!=null?money(total.value):'—')+'</b></div>'+
     '<div class="stat" style="cursor:pointer" onclick="goUnpaid(\''+esc(n)+'\')"><small>Ждёт оплаты клиентом (за всё время)</small><b>+'+money(up.bonus)+'</b><small>не оплачено заказов: '+up.n+' на '+money(up.sum)+' ›</small></div></div>';
-  h += shipZpCard(n); // бонус по оплаченным отгрузкам
+  h += shipZpCard(n); // с 2026-12: бонус с продаж — что вошло в месяц и что оплачено, но не отгружено
   h += '<div class="card"><h3>'+esc(n)+' · '+MON[+S.month.slice(5,7)-1]+'</h3>'+(s.lines.length?'<table>'+
     s.lines.map(function(l){ return '<tr><td>'+esc(l.label)+(l.pct && s.mark!=null ? ' <span class="tag gray">поставлена в программе</span>' : '')+'</td><td class="n"><b>'+(l.value==null?'—':l.pct?pct(l.value):money(l.value))+'</b></td></tr>'; }).join('')+'</table>':'<div class="note">В листе «'+esc(n)+'. ЗП» нет расчёта за этот месяц.</div>')+
     (S.me.boss && ('qbonus' in s) && s.lines.some(function(l){ return l.pct; }) ? '<button class="btn sec" style="width:100%;margin-top:8px" onclick="markBox(\''+esc(n)+'\')">⭐ Оценка за '+MON[+S.month.slice(5,7)-1].toLowerCase()+(s.mark!=null?': '+pct(s.mark):'')+'</button>' : '')+
     '<div class="note">'+(s.src ? 'Считает программа. ' : 'Считается в листе «'+esc(n)+'. ЗП». ')+'Оклада нет — только бонусы. '+
-    (S.month >= SHIP_ZP_FROM ? 'Бонус с продаж — за отгруженные и оплаченные позиции, в месяц отметки «Оплачено» (блок выше).' : 'Бонус с продаж — по оплаченным заказам и идёт в месяц оплаты: заказ октября, оплаченный в ноябре, — в бонус ноября.')+
+    (S.month >= SHIP_ZP_FROM ? 'Бонус с продаж — за заказы, которые и отгружены, и оплачены, в месяц, когда случилось второе (список выше).' :'Бонус с продаж — по оплаченным заказам и идёт в месяц оплаты: заказ октября, оплаченный в ноябре, — в бонус ноября.')+
     (s.qbonus ? ' Дисциплинарный бонус = '+money(s.qbonus)+' × оценка контроля качества.' : '')+'</div></div>';
   h += '<div class="card"><h3>Условия</h3><table>'+s.cond.map(function(c){ return '<tr><td>'+esc(c.label)+'</td><td class="n">'+money(c.value)+'</td></tr>'; }).join('')+'</table>'+
     '<table style="margin-top:8px"><tr><th>Скидка клиенту</th><th class="n">Бонус с продаж</th></tr>'+s.tiers.map(function(t,i){
@@ -2228,7 +2237,7 @@ function vSalary(){
       return '<tr><td>'+Math.round(t[0]*100)+'%'+to+'</td><td class="n">'+pct(t[1])+'</td></tr>'; }).join('')+
     '<tr><td>Торгующая компания (15%-30%)</td><td class="n">1,5%</td></tr></table></div>';
   var bsum = paid.reduce(function(a,o){ return a + (o.bonus ? o.bonus.sum : 0); }, 0);
-  h += '<div class="card"><button class="btn sec" style="width:100%" onclick="S.zpOpen=!S.zpOpen;vSalary()">'+(S.zpOpen?'▾ Скрыть':'▸ Показать')+' заказы в расчёте этого месяца: '+paid.length+' на бонус '+money(bsum)+'</button>'+
+  if (S.month < SHIP_ZP_FROM) h += '<div class="card"><button class="btn sec" style="width:100%" onclick="S.zpOpen=!S.zpOpen;vSalary()">'+(S.zpOpen?'▾ Скрыть':'▸ Показать')+' заказы в расчёте этого месяца: '+paid.length+' на бонус '+money(bsum)+'</button>'+
     (S.zpOpen ? (orders.length?'<div class="note">В расчёт входят заказы, оплаченные в этом месяце (по дате оплаты). Серые — заказы месяца, ещё не оплаченные: их бонус придёт в месяц оплаты.</div><div class="scroll"><table><tr><th>Дата</th><th>Клиент</th><th class="n">Сумма</th><th class="n">%</th><th class="n">Бонус</th></tr>'+
     paid.concat(wait).map(function(o){ return '<tr style="'+(o.paid?'':'color:var(--mute)')+'"><td>'+dmy(o.date).slice(0,5)+'</td><td>'+esc(o.client)+(o.paid?(o.paidAt&&o.paidAt.slice(0,7)!==o.date.slice(0,7)?' <span class="tag gray">оплачен '+dmy(o.paidAt).slice(0,5)+'</span>':''):' <span class="tag warn">не оплачен</span>')+'</td><td class="n">'+money(o.sum)+'</td><td class="n">'+pct(o.bonus.rate)+'</td><td class="n">'+money(o.bonus.sum)+'</td></tr>'; }).join('')+
     '</table></div>':'<div class="empty">Заказов в этом месяце нет</div>') : '')+'</div>';
