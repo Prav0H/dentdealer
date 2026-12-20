@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex,nofollow">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src https://152-228-124-220.sslip.io https://152-228-124-220.sslip.io:8443; connect-src https://152-228-124-220.sslip.io https://152-228-124-220.sslip.io:8443; base-uri 'none'; form-action 'none'">
+<title>Dent Dealer — вход для сотрудников</title>
+<style>
+body{color:#173a63;background:#f6f9fc;margin:0;font:17px/1.5 system-ui,sans-serif}
+main{max-width:28em;margin:15vh auto;padding:24px}
+h1{font-size:26px;margin:0 0 12px}
+a{color:#105ba3;display:inline-block;padding:10px 0;margin-right:18px}
+button{color:white;background:#165698;border:none;border-radius:10px;font:inherit;padding:12px 20px;cursor:pointer}
+</style>
+</head>
+<body>
+<main>
+<h1>Dent Dealer</h1>
+<p id="status" role="status">Проверяем подключение…</p>
+<div id="again" hidden><button type="button" id="retry">Проверить ещё раз</button></div>
+<p id="links"><a href="https://152-228-124-220.sslip.io/">Основной вход</a><a href="https://152-228-124-220.sslip.io:8443/">Запасной вход</a></p>
+</main>
+<script>
+(function () {
+  'use strict';
+  var hosts = ['https://152-228-124-220.sslip.io/', 'https://152-228-124-220.sslip.io:8443/'];
+  var status = document.getElementById('status');
+  var again = document.getElementById('again');
+  var links = document.getElementById('links');
+  var finished = false, secondary = false, preferMain = true;
+  function openSite(i) {
+    if (finished) return;
+    finished = true;
+    status.textContent = 'Открываем программу…';
+    links.hidden = false;
+    location.replace(hosts[i]);
+  }
+  function ready(i) {
+    if (i === 0 || !preferMain) openSite(i);
+    else secondary = true;
+  }
+  function check(i) {
+    var url = hosts[i], icon = new Image();
+    icon.referrerPolicy = 'no-referrer';
+    icon.onload = function () {
+      if (finished || icon.naturalWidth !== 192 || icon.naturalHeight !== 192) return;
+      if (!window.fetch) return ready(i);
+      // A cross-origin opaque response checks the connection only. Never read or run this file here.
+      fetch(url + 'dd-config.js', {mode:'no-cors', credentials:'omit', cache:'no-store',
+        redirect:'error', referrerPolicy:'no-referrer'}).then(function () { ready(i); }, function () {});
+    };
+    icon.src = url + 'icon-192.png?check=' + Date.now();
+  }
+  links.hidden = true;
+  document.getElementById('retry').onclick = function () { location.reload(); };
+  check(0);
+  check(1);
+  setTimeout(function () { preferMain = false; if (secondary) openSite(1); }, 1400);
+  setTimeout(function () { if (!finished) links.hidden = false; }, 3500);
+  setTimeout(function () {
+    if (finished) return;
+    finished = true;
+    status.textContent = 'Оба адреса не ответили вовремя. Попробуйте сменить сеть и повторить проверку.';
+    again.hidden = false;
+    links.hidden = false;
+  }, 11000);
+})();
+</script>
+</body>
+</html>
